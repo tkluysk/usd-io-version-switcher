@@ -190,7 +190,7 @@ maybe_sync() {
     [[ -f "$sync_script" ]] || return 0
 
     local ans
-    read -rp "Check GitLab for new versions and sync to Drive? [y/N]: " ans
+    read -rp "Check GitLab for versions missing from the Drive mirror and sync them? [y/N]: " ans
     [[ "$ans" =~ ^[Yy]$ ]] || return 0
 
     local py
@@ -199,8 +199,43 @@ maybe_sync() {
         return 0
     fi
 
-    echo "Checking GitLab for new releases..."
-    if ! "$py" "$sync_script"; then
+    echo "Checking GitLab (all versions) against the Drive mirror..."
+    local rows
+    local sync_args=()
+    if rows=$("$py" "$sync_script" --list-wiki); then
+        local missing=() line v total miss tag what
+        while IFS=$'	' read -r v total miss tag; do
+            [[ "$v" =~ ^[0-9]+\.[0-9]+ ]] || continue
+            (( miss > 0 )) || continue
+            missing+=("$v")
+            if (( miss == total )); then what="not on Drive"; else what="$miss of $total zips missing"; fi
+            [[ "$tag" == latest ]] && what="$what  (latest)"
+            [[ ${#missing[@]} -eq 1 ]] && { echo; echo "Versions on GitLab that are MISSING from the Drive mirror:"; }
+            printf '  %-10s %s
+' "$v" "$what"
+        done <<< "$rows"
+        if [[ ${#missing[@]} -eq 0 ]]; then
+            echo "Drive mirror has every version on GitLab."
+            return 0
+        fi
+        echo
+        echo "  Enter       sync all missing versions listed above"
+        echo "  <versions>  sync only these, e.g. 1.3.0 0.8.0"
+        echo "  n           skip"
+        local pick
+        read -rp "Sync to Drive: " pick
+        [[ "$pick" =~ ^[Nn] ]] && return 0
+        if [[ -n "${pick// /}" ]]; then
+            # shellcheck disable=SC2206
+            sync_args=(--versions ${pick//,/ })
+        else
+            sync_args=(--versions "${missing[@]}")
+        fi
+    else
+        echo "  (could not list GitLab versions — falling back to the latest package only)" >&2
+    fi
+
+    if ! "$py" "$sync_script" ${sync_args[@]+"${sync_args[@]}"}; then
         echo "  (version check failed — continuing with versions already in Drive)" >&2
     fi
 }

@@ -12,7 +12,7 @@ folder or from the JCube `Deliverables` folder on Google Drive.
 | `switch-version.sh`    | macOS switcher.                                                          |
 | `Launch Switcher.bat`  | Windows entry point — UAC-elevates and runs the PS1.                     |
 | `USD IO Switcher.app/` | macOS entry point — Finder-launchable wrapper around `switch-version.sh`. |
-| `sync-releases.py`     | Mirrors new SkpXyz zips from the GitLab wiki into the Drive Deliverables folder; also uploads generated plugin-only packages (`--upload-plugin`). |
+| `sync-releases.py`     | Mirrors SkpXyz zips from the GitLab wiki (Latest *and* Older Packages) into the Drive Deliverables folder — `--list-wiki` flags versions Drive lacks, `--versions 1.3.0 …` / `--all` sync them (the switcher's sync prompt does this for you); also uploads generated plugin-only packages (`--upload-plugin`). |
 
 ## Using the switcher
 

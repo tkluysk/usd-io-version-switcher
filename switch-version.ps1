@@ -249,7 +249,7 @@ function Invoke-MaybeSync {
     $syncScript = Join-Path $ScriptDir 'sync-releases.py'
     if (-not (Test-Path $syncScript)) { return }
 
-    $ans = Read-Host "Check GitLab for new versions and sync to Drive? [y/N]"
+    $ans = Read-Host "Check GitLab for versions missing from the Drive mirror and sync them? [y/N]"
     if ($ans -notmatch '^[Yy]$') { return }
 
     $pyPath = Resolve-Python
@@ -258,9 +258,47 @@ function Invoke-MaybeSync {
         return
     }
 
-    Write-Host "Checking GitLab for new releases..."
+    Write-Host "Checking GitLab (all versions) against the Drive mirror..."
+    $rows = @()
     try {
-        & $pyPath $syncScript
+        $lines = & $pyPath $syncScript --list-wiki
+        if ($LASTEXITCODE -ne 0) { throw "exit $LASTEXITCODE" }
+        foreach ($line in $lines) {
+            $p = "$line" -split "`t"
+            if ($p.Count -lt 4 -or $p[0] -notmatch '^\d+\.\d+') { continue }
+            $rows += [pscustomobject]@{ Version = $p[0]; Total = [int]$p[1]; Missing = [int]$p[2]; Tag = $p[3] }
+        }
+    } catch {
+        Write-Host "  (could not list GitLab versions - falling back to the latest package only)" -ForegroundColor Yellow
+        $rows = @()
+    }
+
+    $syncArgs = @()
+    if ($rows.Count -gt 0) {
+        $missing = @($rows | Where-Object { $_.Missing -gt 0 })
+        Write-Host ""
+        if ($missing.Count -eq 0) {
+            Write-Host "Drive mirror has every version on GitLab ($($rows.Count) versions)." -ForegroundColor Green
+            return
+        }
+        Write-Host "Versions on GitLab that are MISSING from the Drive mirror:" -ForegroundColor Yellow
+        foreach ($r in $missing) {
+            $what = if ($r.Missing -eq $r.Total) { "not on Drive" } else { "$($r.Missing) of $($r.Total) zips missing" }
+            $tag  = if ($r.Tag -eq 'latest') { '  (latest)' } else { '' }
+            Write-Host ("  {0,-10} {1}{2}" -f $r.Version, $what, $tag)
+        }
+        Write-Host ""
+        Write-Host "  Enter       sync all missing versions listed above"
+        Write-Host "  <versions>  sync only these, e.g. 1.3.0 0.8.0"
+        Write-Host "  n           skip"
+        $pick = (Read-Host "Sync to Drive").Trim()
+        if ($pick -match '^[Nn]') { return }
+        if ($pick) { $syncArgs = @('--versions') + ($pick -split '[\s,]+' | Where-Object { $_ }) }
+        else       { $syncArgs = @('--versions') + @($missing | ForEach-Object { $_.Version }) }
+    }
+
+    try {
+        & $pyPath $syncScript @syncArgs
         if ($LASTEXITCODE -ne 0) { throw "exit $LASTEXITCODE" }
     } catch {
         Write-Host "  (version check failed - continuing with versions already in Drive)" -ForegroundColor Yellow

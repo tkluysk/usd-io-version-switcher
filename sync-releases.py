@@ -271,6 +271,26 @@ def parse_latest_zips(md_text: str) -> list[tuple[str, str, str]]:
     return results
 
 
+def parse_all_zips(md_text: str) -> list[tuple[str, str, str]]:
+    """Return (version, zip_filename, git_path) for every non-struck-through zip
+    on the page: the Latest Package section AND all Older Packages."""
+    results, seen = [], set()
+    for lm in re.finditer(
+        r'(?<!~)\[([^\]]+\.zip)\]\((uploads/[^)]+\.zip)\)(?!~)', md_text,
+    ):
+        zip_name, git_path = lm.group(1), lm.group(2)
+        if zip_name in seen:
+            continue
+        seen.add(zip_name)
+        ver_m = re.search(r'SkpXyz-(\d+\.\d+(?:\.\d+)*)-', zip_name)
+        results.append((ver_m.group(1) if ver_m else "unknown", zip_name, git_path))
+    return results
+
+
+def _version_key(v: str) -> tuple:
+    return tuple(int(x) for x in re.findall(r'\d+', v))
+
+
 def fetch_zip_bytes(wiki_dir: Path, git_path: str) -> bytes:
     r = subprocess.run(
         ["git", "show", f"HEAD:{git_path}"],
@@ -481,9 +501,35 @@ def _prune_incoming(mount: Path | None) -> None:
         print(f"[sync] pruned {removed} staged zip(s) already on the local Drive mount")
 
 
+def list_wiki_status() -> None:
+    """Compare every version on the GitLab wiki with the Drive mirror. Prints one
+    tab-separated line per version, newest first:
+        <version>	<zips on wiki>	<zips missing from Drive>	<latest|older>
+    Consumed by the switcher's sync prompt to flag versions Drive lacks."""
+    token = _read_gitlab_token()
+    service = _gdrive_service()
+    wiki_dir = ensure_wiki(token)
+    md_path = wiki_dir / "Installation.md"
+    if not md_path.exists():
+        raise RuntimeError("Installation.md not found in the wiki")
+    md = md_path.read_text(encoding="utf-8")
+    latest = {z for _, z, _ in parse_latest_zips(md)}
+    existing = _existing_zip_names(service, DELIVERABLES_FOLDER_ID)
+    by_ver: dict[str, list[str]] = {}
+    for version, zip_name, _ in parse_all_zips(md):
+        by_ver.setdefault(version, []).append(zip_name)
+    for version in sorted(by_ver, key=_version_key, reverse=True):
+        names = by_ver[version]
+        missing = sum(1 for n in names if n not in existing)
+        tag = "latest" if any(n in latest for n in names) else "older"
+        print(f"{version}	{len(names)}	{missing}	{tag}")
+
+
 # ── main ──────────────────────────────────────────────────────────────────────
 
-def sync():
+def sync(versions: list[str] | None = None, all_versions: bool = False):
+    """Mirror wiki zips to Drive. Default: the Latest Package section only.
+    all_versions: every version on the wiki. versions: just those versions."""
     gitlab_token = _read_gitlab_token()
     service = _gdrive_service()
 
@@ -496,9 +542,19 @@ def sync():
         print("[sync] Installation.md not found")
         return
 
-    entries = parse_latest_zips(md_path.read_text())
+    md = md_path.read_text(encoding="utf-8")
+    latest_names = {z for _, z, _ in parse_latest_zips(md)}
+    if all_versions:
+        entries = parse_all_zips(md)
+    elif versions:
+        entries = [e for e in parse_all_zips(md) if e[0] in set(versions)]
+        unknown = set(versions) - {e[0] for e in entries}
+        if unknown:
+            print(f"[sync] not on the wiki: {', '.join(sorted(unknown))}")
+    else:
+        entries = parse_latest_zips(md)
     if not entries:
-        print("[sync] no zips found in Latest Package section")
+        print("[sync] no matching zips found")
         return
 
     existing = _existing_zip_names(service, DELIVERABLES_FOLDER_ID)
@@ -514,7 +570,7 @@ def sync():
             # fetch from the wiki and stage now. Recovers users from "synced
             # to Drive but not yet on local mount" limbo. If the mount has
             # already caught up, staging is redundant — skip it.
-            if "Release" in zip_name:
+            if "Release" in zip_name and zip_name in latest_names:
                 on_mount = mount is not None and (mount / label / zip_name).is_file()
                 staged   = (INCOMING_DIR / label / zip_name).exists()
                 if not on_mount and not staged:
@@ -559,6 +615,13 @@ def main():
     ap.add_argument("--download", nargs=3, metavar=("LABEL", "PLATFORM", "DESTDIR"),
                     help="Download the PLATFORM (win64|Darwin) Release zip for "
                          "version LABEL into DESTDIR, then exit.")
+    ap.add_argument("--list-wiki", action="store_true",
+                    help="Print every version on the GitLab wiki with how many of its "
+                         "zips the Drive mirror lacks (tab-separated), then exit.")
+    ap.add_argument("--all", action="store_true",
+                    help="Sync every version on the wiki, not just the Latest Package.")
+    ap.add_argument("--versions", nargs="+", metavar="VERSION",
+                    help="Sync just these versions (e.g. 1.3.0 1.2.0) from the wiki.")
     args = ap.parse_args()
 
     if args.auth:
@@ -587,6 +650,17 @@ def main():
             sys.exit(1)
         return
 
+    if args.list_wiki:
+        try:
+            list_wiki_status()
+        except ImportError:
+            print("[list] Google client libraries not installed.", file=sys.stderr)
+            sys.exit(1)
+        except (RuntimeError, subprocess.CalledProcessError) as e:
+            print(f"[list] {e}", file=sys.stderr)
+            sys.exit(1)
+        return
+
     if args.download:
         try:
             download_deliverable(*args.download)
@@ -599,7 +673,7 @@ def main():
         return
 
     try:
-        sync()
+        sync(versions=args.versions, all_versions=args.all)
     except ImportError:
         print(
             "[sync] Google client libraries not installed. Install with:\n"
@@ -608,7 +682,7 @@ def main():
             file=sys.stderr,
         )
         sys.exit(1)
-    except RuntimeError as e:
+    except (RuntimeError, subprocess.CalledProcessError) as e:
         print(f"[sync] {e}", file=sys.stderr)
         sys.exit(1)
 
