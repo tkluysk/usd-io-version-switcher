@@ -18,7 +18,9 @@ $lnk   = $shell.CreateShortcut($LinkPath)
 $lnk.TargetPath       = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
 $lnk.Arguments        = "-ExecutionPolicy Bypass -NoProfile -File `"$PsScript`""
 $lnk.WorkingDirectory = $ScriptDir
-$lnk.IconLocation     = "$env:SystemRoot\System32\imageres.dll,109"  # generic blue/cog icon
+$IconPath = Join-Path $ScriptDir 'USD IO Switcher.ico'  # built by make-icon.py from the Mac app icon
+if (Test-Path $IconPath) { $lnk.IconLocation = "$IconPath,0" }
+else { $lnk.IconLocation = "$env:SystemRoot\System32\imageres.dll,109" }  # generic fallback
 $lnk.Description      = 'Switch the installed USD IO plugin version in SketchUp'
 $lnk.Save()
 
