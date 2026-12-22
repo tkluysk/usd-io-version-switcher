@@ -339,6 +339,11 @@ discover_sources() {
 # beats a silently broken install.
 select_by_tag() {
     local want="$1" cand untagged="" best="" best_tag="" tag
+    # SketchUp 2027: JCube builds against 27.1 only and says it is backward
+    # compatible with 27.0 (t-support #144), so a 27.0 install may use 202701.
+    local want_minor=-1
+    [[ -n "$want" ]] && want_minor=$((10#${want:4:2}))
+    [[ "${want:0:4}" == "2027" ]] && (( want_minor < 1 )) && want_minor=1
     while IFS= read -r cand; do
         [[ -n "$cand" ]] || continue
         tag=$(build_tag_of "$cand")
@@ -348,7 +353,7 @@ select_by_tag() {
         # Same release year AND not newer than the install: usable. Keep the
         # highest such build, but keep looking for an exact match first.
         if [[ -n "$want" && -n "$tag" && "${tag:0:4}" == "${want:0:4}" ]] \
-            && (( 10#${tag:4:2} <= 10#${want:4:2} )); then
+            && (( 10#${tag:4:2} <= want_minor )); then
             if [[ -z "$best" || "$tag" > "$best_tag" ]]; then
                 best="$cand"; best_tag="$tag"
             fi

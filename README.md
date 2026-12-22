@@ -114,6 +114,10 @@ it is a minimum.** A build compiled against 26.2 links API symbols that earlier
    install's** (`202603` install → `202602` build);
 3. otherwise an untagged/universal build.
 
+**Exception, SketchUp 2027:** JCube builds against 27.1 only and says it is
+backward compatible with 27.0 (t-support #144), so a 27.0 install is treated as
+27.1 and gets the `202701` build. Unverified until tried on a real 27.0.
+
 An install older than every build of its year is **skipped**, and so is a
 mismatched year — a SketchUp 25 install gets no 1.0.x build at all.
 

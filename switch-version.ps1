@@ -145,6 +145,13 @@ function Select-ByTag($candidates, [string]$want) {
     $untagged = $null
     $best = $null
     $bestTag = $null
+    # SketchUp 2027: JCube builds against 27.1 only and says it is backward
+    # compatible with 27.0 (t-support #144), so a 27.0 install may use 202701.
+    $wantMinor = -1
+    if ($want) {
+        $wantMinor = [int]$want.Substring(4,2)
+        if ($want.Substring(0,4) -eq '2027' -and $wantMinor -lt 1) { $wantMinor = 1 }
+    }
     foreach ($c in $candidates) {
         if (-not $c) { continue }
         $path = if ($c -is [string]) { $c } else { $c.FullName }
@@ -153,7 +160,7 @@ function Select-ByTag($candidates, [string]$want) {
         # Same release year AND not newer than the install: usable. Keep the
         # highest such build, but keep looking for an exact match first.
         if ($want -and $tag -and $tag.Substring(0,4) -eq $want.Substring(0,4) -and
-            [int]$tag.Substring(4,2) -le [int]$want.Substring(4,2)) {
+            [int]$tag.Substring(4,2) -le $wantMinor) {
             if (-not $best -or $tag -gt $bestTag) { $best = $c; $bestTag = $tag }
         }
         if (-not $tag -and -not $untagged) { $untagged = $c }
